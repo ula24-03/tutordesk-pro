@@ -7,3 +7,11 @@ __pycache__/
 *.sqlite3
 *.sqlite3-*
 *.db
+
+.secret
+*.db-*
+*.sqlite
+*.sqlite-*
+*.zip
+.env.*
+!.env.example

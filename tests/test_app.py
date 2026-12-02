@@ -11,8 +11,8 @@ def csrf(response): return re.search(r'name="csrf" value="([^"]+)"',response.tex
 @pytest.fixture
 def client():
     with conn() as c:
-        for table in ('exams','attendance','payments','charges','lessons','students','groups','account'): c.execute('DELETE FROM '+table)
-    return TestClient(app)
+        for table in ('sessions','login_failures','exams','attendance','payments','charges','lessons','students','groups','account'): c.execute('DELETE FROM '+table)
+    return TestClient(app,base_url="http://127.0.0.1")
 def signin(c):
     r=c.post('/login',data={'csrf':csrf(c.get('/login')),'password':'test-password-123'},follow_redirects=False)
     assert r.status_code==303
@@ -36,7 +36,7 @@ def test_login(client):
 
 def test_csrf(client):
     signin(client)
-    assert client.post('/action/demo',data={}).status_code==403
+    assert client.post('/action/demo',data={'csrf':'wrong'}).status_code==403
 
 def test_full_flow(client):
     signin(client); send(client,'group',name='Matematika A',fee='200000')
@@ -90,7 +90,7 @@ def test_exam_and_report(client):
 def test_pwa(client):
     assert client.get('/sw.js').status_code==200
     assert client.get('/static/manifest.webmanifest').json()['start_url']=='/'
-    assert client.get('/health').json()['version']=='1.0.0'
+    assert client.get('/health').json()['version']=='4.0.0'
 
 def test_migration_preserves_records(tmp_path):
     import sqlite3, subprocess, sys
@@ -105,8 +105,60 @@ def test_migration_preserves_records(tmp_path):
         c.execute("INSERT INTO account VALUES(1,'salt','digest')")
     subprocess.run([sys.executable,'-c','import app'],cwd=Path(__file__).resolve().parents[1],env={**os.environ,'TUTORDESK_DATA':str(tmp_path)},check=True)
     with sqlite3.connect(db) as c:
-        assert c.execute('PRAGMA user_version').fetchone()[0]==2
+        assert c.execute('PRAGMA user_version').fetchone()[0]==3
         assert c.execute('SELECT name FROM students').fetchone()[0]=='Old student'
         assert c.execute('SELECT amount FROM payments').fetchone()[0]==25000
         assert c.execute('SELECT digest FROM account').fetchone()[0]=='digest'
         assert c.execute('SELECT COUNT(*) FROM exams').fetchone()[0]==0
+
+def test_session_replay_and_expiry(client):
+    signin(client)
+    cookie=client.cookies.get('session')
+    assert client.post('/logout',data={'csrf':csrf(client.get('/'))},follow_redirects=False).status_code==303
+    with TestClient(app,base_url='http://127.0.0.1') as other:
+        other.cookies.set('session',cookie)
+        assert other.get('/',follow_redirects=False).status_code==303
+    signin(client)
+    with conn() as c: c.execute('UPDATE sessions SET expires=0')
+    assert client.get('/',follow_redirects=False).status_code==303
+
+def test_login_limit(client):
+    signin(client)
+    client.post('/logout',data={'csrf':csrf(client.get('/'))})
+    for _ in range(5):
+        r=client.post('/login',data={'csrf':csrf(client.get('/login')),'password':'wrong'})
+        assert r.status_code==200
+    r=client.post('/login',data={'csrf':csrf(client.get('/login')),'password':'test-password-123'})
+    assert r.status_code==429 and int(r.headers['retry-after'])>0
+    with conn() as c: c.execute('UPDATE login_failures SET until=0')
+    signin(client)
+
+def test_host_headers_and_body(client):
+    assert client.get('/health',headers={'host':'external.invalid'}).status_code==400
+    signin(client)
+    r=client.get('/')
+    assert r.headers['x-frame-options']=='DENY' and "frame-ancestors 'none'" in r.headers['content-security-policy']
+    assert r.headers['cache-control']=='no-store'
+    assert client.post('/action/demo',data={'csrf':'é'}).status_code==403
+    headers={'content-type':'application/x-www-form-urlencoded'}
+    assert client.post('/action/demo',content='csrf=a&csrf=b',headers=headers).status_code==400
+    assert client.post('/action/demo',content='x='+('a'*300001),headers=headers).status_code==413
+    assert client.post('/action/demo',json={}).status_code==415
+
+def test_upgrade_v2(tmp_path):
+    import sqlite3, subprocess, sys
+    from app import SCHEMA
+    db=tmp_path/'tutordesk.sqlite3'
+    with sqlite3.connect(db) as c:
+        c.executescript(SCHEMA.split('CREATE TABLE IF NOT EXISTS sessions')[0]+'PRAGMA user_version=2;')
+        c.execute("INSERT INTO groups(name,fee) VALUES('Old group',100000)")
+        c.execute("INSERT INTO students(name,group_id) VALUES('Old student',1)")
+        c.execute("INSERT INTO exams(student_id,title,day,score) VALUES(1,'Old exam','2026-12-02',92)")
+    copy_db(db,tmp_path/'old.sqlite3')
+    subprocess.run([sys.executable,'-c','import app'],cwd=Path(__file__).resolve().parents[1],env={**os.environ,'TUTORDESK_DATA':str(tmp_path)},check=True)
+    with sqlite3.connect(db) as c:
+        assert c.execute('PRAGMA user_version').fetchone()[0]==3
+        assert c.execute('SELECT score FROM exams').fetchone()[0]==92
+        assert c.execute('SELECT name FROM students').fetchone()[0]=='Old student'
+        assert c.execute('SELECT count(*) FROM sessions').fetchone()[0]==0
+    copy_db(db,tmp_path/'new.sqlite3')

@@ -8,9 +8,10 @@ DB=DATA/'tutordesk.sqlite3'
 TABLES={'account','groups','students','lessons','attendance','payments','charges'}
 def check(c):
     if c.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise ValueError('Baza buzilgan')
-    if c.execute('PRAGMA user_version').fetchone()[0] not in (1,2): raise ValueError('Schema versiyasi mos emas')
+    if c.execute('PRAGMA user_version').fetchone()[0] not in (1,2,3): raise ValueError('Schema versiyasi mos emas')
     if c.execute('PRAGMA foreign_key_check').fetchone(): raise ValueError('Bog‘lanish xatosi')
-    if c.execute('PRAGMA user_version').fetchone()[0]==2 and not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exams'").fetchone(): raise ValueError('Imtihon jadvali yetishmaydi')
+    if c.execute('PRAGMA user_version').fetchone()[0]>=2 and not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exams'").fetchone(): raise ValueError('Imtihon jadvali yetishmaydi')
+    if c.execute('PRAGMA user_version').fetchone()[0]==3 and not {'sessions','login_failures'}.issubset({x[0] for x in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}): raise ValueError('Sessiya jadvallari yetishmaydi')
     if not TABLES.issubset({x[0] for x in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}): raise ValueError('Jadvallar yetishmaydi')
 def copy_db(src,dest):
     src=Path(src).resolve(); dest=Path(dest).resolve()
@@ -42,6 +43,9 @@ def main():
             saved=ROOT/'backups'/f'before-restore-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3'; copy_db(DB,saved); print('Oldingi baza:',saved)
         if any(Path(str(DB)+x).exists() for x in ('-wal','-shm','-journal')): p.error('Server/baza jarayonlarini to‘xtating')
         copy_db(src,DB)
+        with sqlite3.connect(DB) as c:
+            if c.execute('PRAGMA user_version').fetchone()[0]==3:
+                c.execute('DELETE FROM sessions'); c.execute('DELETE FROM login_failures')
         # Rotate signing key to invalidate old browser sessions.
         import secrets
         secret=DATA/'.secret'; secret.write_text(secrets.token_hex(32)); secret.chmod(0o600)

@@ -1,4 +1,4 @@
-import csv, hashlib, hmac, io, os, secrets, sqlite3
+import csv, hashlib, hmac, io, os, secrets, sqlite3, time
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -6,11 +6,13 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from urllib.parse import parse_qsl
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('TUTORDESK_DATA', ROOT / 'data'))
-DATA.mkdir(parents=True, exist_ok=True)
+DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
 DB = DATA / 'tutordesk.sqlite3'
 SECRET = DATA / '.secret'
 if not SECRET.exists():
@@ -18,8 +20,9 @@ if not SECRET.exists():
         fd = os.open(SECRET, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as f: f.write(secrets.token_hex(32))
     except FileExistsError: pass
-app = FastAPI(title='TutorDesk Pro', version='1.0.0', docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title='TutorDesk Pro', version='4.0.0', docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionMiddleware, secret_key=SECRET.read_text(), same_site='strict', max_age=28800)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1','localhost','[::1]'])
 app.mount('/static', StaticFiles(directory=ROOT/'static'), name='static')
 env = Environment(loader=FileSystemLoader(ROOT/'templates'), autoescape=select_autoescape(['html']))
 SCHEMA = '''
@@ -31,7 +34,9 @@ CREATE TABLE IF NOT EXISTS attendance(lesson_id INTEGER REFERENCES lessons(id) O
 CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE, amount INTEGER NOT NULL CHECK(amount>0), day TEXT NOT NULL, period TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS charges(student_id INTEGER REFERENCES students(id) ON DELETE CASCADE, period TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0), PRIMARY KEY(student_id,period));
 CREATE TABLE IF NOT EXISTS exams(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE, title TEXT NOT NULL, day TEXT NOT NULL, score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100));
-PRAGMA user_version=2;
+CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS login_failures(id INTEGER PRIMARY KEY CHECK(id=1), count INTEGER NOT NULL, until INTEGER NOT NULL);
+PRAGMA user_version=3;
 '''
 @contextmanager
 def conn():
@@ -41,8 +46,11 @@ def conn():
     finally: c.close()
 with conn() as c:
     v=c.execute('PRAGMA user_version').fetchone()[0]
-    if v not in (0,1,2): raise RuntimeError('Unsupported schema version')
-    c.executescript(SCHEMA)
+    if v not in (0,1,2,3): raise RuntimeError('Unsupported schema version')
+    c.executescript("BEGIN IMMEDIATE;\n"+SCHEMA+"\nCOMMIT;")
+if os.name != "nt":
+    DB.chmod(0o600)
+    SECRET.chmod(0o600)
 
 def rows(c,q,args=()): return [dict(r) for r in c.execute(q,args)]
 def secret_hash(password,salt): return hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
@@ -65,14 +73,28 @@ def period(v):
     if len(s)!=7 or date.fromisoformat(s+'-01').strftime('%Y-%m')!=s: raise ValueError('Oy noto‘g‘ri')
     return s
 def clock(v): return datetime.strptime(str(v),'%H:%M').strftime('%H:%M')
-def auth(r): return r.session.get('auth') is True
+def session_hash(value): return hashlib.sha256(value.encode()).hexdigest()
+def auth(r):
+    sid=r.session.get('sid')
+    if not isinstance(sid,str) or len(sid)>128: return False
+    with conn() as c:
+        return c.execute('SELECT 1 FROM sessions WHERE token_hash=? AND expires>?',(session_hash(sid),int(time.time()))).fetchone() is not None
 async def form(r):
-    if int(r.headers.get('content-length','0'))>300000: raise HTTPException(413)
-    f=await r.form()
-    if not hmac.compare_digest(str(f.get('csrf','')),token(r)): raise HTTPException(403,'CSRF')
+    if r.headers.get('content-type','').split(';')[0] != 'application/x-www-form-urlencoded':
+        raise HTTPException(415)
+    body=bytearray()
+    async for chunk in r.stream():
+        if len(body)+len(chunk)>300000: raise HTTPException(413)
+        body.extend(chunk)
+    try:
+        pairs=parse_qsl(body.decode('utf-8'),keep_blank_values=True,errors='strict',max_num_fields=64)
+    except (UnicodeError,ValueError): raise HTTPException(400,'Noto‘g‘ri forma')
+    f=dict(pairs)
+    if len(f)!=len(pairs): raise HTTPException(400,'Takroriy maydon')
+    if not hmac.compare_digest(f.get('csrf','').encode(),token(r).encode()): raise HTTPException(403,'CSRF')
     return f
 @app.get('/health')
-def health(): return {'status':'ok','version':'1.0.0'}
+def health(): return {'status':'ok','version':'4.0.0'}
 @app.get('/login')
 def login(r:Request):
     with conn() as c: setup=not c.execute('SELECT 1 FROM account').fetchone()
@@ -80,18 +102,35 @@ def login(r:Request):
 @app.post('/login')
 async def login_post(r:Request):
     f=await form(r); pw=str(f.get('password',''))
+    now=int(time.time())
     with conn() as c:
         c.execute('BEGIN IMMEDIATE')
         a=c.execute('SELECT * FROM account').fetchone()
+        failed=c.execute('SELECT * FROM login_failures WHERE id=1').fetchone()
+        if a and failed and failed['count']>=5 and failed['until']>now:
+            response=render(r,'login.html',setup=False,error='Urinishlar ko‘p. 60 soniyadan keyin qayta urining.')
+            response.status_code=429; response.headers['Retry-After']=str(failed['until']-now); return response
         if not a:
             if not 12<=len(pw)<=128: return render(r,'login.html',setup=True,error='Parol 12–128 belgidan iborat bo‘lsin.')
             salt=secrets.token_hex(16); c.execute('INSERT INTO account VALUES(1,?,?)',(salt,secret_hash(pw,salt)))
         elif len(pw)>128 or not hmac.compare_digest(secret_hash(pw,a['salt']),a['digest']):
+            count=failed['count']+1 if failed and failed['until']>now else 1
+            c.execute('INSERT OR REPLACE INTO login_failures VALUES(1,?,?)',(count,now+60))
             return render(r,'login.html',setup=False,error='Parol noto‘g‘ri.')
-    r.session.clear(); r.session['auth']=True; token(r); return redirect()
+        c.execute('DELETE FROM login_failures')
+        c.execute('DELETE FROM sessions WHERE expires<=?',(now,))
+        old=r.session.get('sid')
+        if isinstance(old,str): c.execute('DELETE FROM sessions WHERE token_hash=?',(session_hash(old),))
+        sid=secrets.token_urlsafe(32)
+        c.execute('INSERT INTO sessions VALUES(?,?)',(session_hash(sid),now+28800))
+    r.session.clear(); r.session['sid']=sid; token(r); return redirect()
 @app.post('/logout')
 async def logout(r:Request):
-    await form(r); r.session.clear(); return redirect('/login')
+    await form(r)
+    sid=r.session.get('sid')
+    if isinstance(sid,str):
+        with conn() as c: c.execute('DELETE FROM sessions WHERE token_hash=?',(session_hash(sid),))
+    r.session.clear(); return redirect('/login')
 @app.get('/')
 def home(r:Request,q:str='',month:str='',lesson:int=0):
     if not auth(r): return redirect('/login')
@@ -218,4 +257,6 @@ async def privacy_headers(r:Request,call_next):
     if not r.url.path.startswith('/static/') and r.url.path!='/sw.js': response.headers['Cache-Control']='no-store'
     response.headers['X-Content-Type-Options']='nosniff'
     response.headers['Referrer-Policy']='no-referrer'
+    response.headers['X-Frame-Options']='DENY'
+    response.headers['Content-Security-Policy']="default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     return response

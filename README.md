@@ -1,61 +1,65 @@
-# TutorDesk Pro v0.1.0
+# TutorDesk Pro v4.0.0
 
-Yakka repetitorlar uchun o‘zbek tilidagi, lokal ishlaydigan CRM. Python/FastAPI, Jinja2 va SQLite (standart `sqlite3`, ORM shart emas). AI kaliti, Node, Docker yoki hosting talab qilinmaydi. O‘rnatishda internet kerak; keyinchalik lokal rejim internetga bog‘liq emas.
+Yakka repetitorlar uchun o‘zbek tilidagi bepul, lokal CRM. Python/FastAPI, Jinja2 va SQLite. Pullik AI, hosting yoki Node talab qilinmaydi. Internet faqat dastlabki yuklash va o‘rnatishda kerak. Har bir repetitor dasturni o‘z qurilmasiga o‘rnatadi; ma’lumotlar boshqa foydalanuvchilar bilan ulashilmaydi.
 
-## Termux
+## O‘rnatish
 
-ZIPni telefonning Download katalogiga yuklang. Termuxda:
+GitHub Releases bo‘limidan `TutorDesk_Pro_v4.0.0.zip` faylini yuklab, oching. Python 3.11 yoki yangiroq versiya kerak.
+
+### Android / Termux
 
 ```sh
 termux-setup-storage
 pkg install python unzip -y
 mkdir -p ~/projects
-unzip -n ~/storage/downloads/TutorDesk_Pro_v0.1.0.zip -d ~/projects
+unzip -n ~/storage/downloads/TutorDesk_Pro_v4.0.0.zip -d ~/projects
 cd ~/projects/tutordesk-pro
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt -r requirements-dev.txt
-python -m pytest -q
-python -m uvicorn app:app --host 127.0.0.1 --port 8000
+python scripts/install.py
+.venv/bin/python scripts/start.py
 ```
 
-Brauzer: http://127.0.0.1:8000. Agar port band bo‘lsa `--port 8085` va shu portni brauzerga kiriting. Termuxda paket o‘rnatilishi telefon konfiguratsiyasiga bog‘liq; xato chiqsa logni tekshiring. Serverni Ctrl+C bilan to‘xtating.
+### Windows (CMD)
 
-## Windows / Linux
+ZIPni ochib, `tutordesk-pro` ichida CMD oching:
 
-Python 3.11+; ZIPni oching, `tutordesk-pro` katalogida `python -m venv .venv` (Windows CMD: `.venv\Scripts\activate`, Linux: `source .venv/bin/activate`). Keyingi pip, pytest va uvicorn buyruqlari yuqoridagidek.
+```bat
+py -3 scripts\install.py
+.venv\Scripts\python.exe scripts\start.py --open
+```
 
-## Demo
+### Linux / macOS
 
-1. Lokal brauzerda birinchi marta kamida 12 belgili noyob parol yarating.
-2. Namunaviy ma’lumotlar tugmasini bosing (bo‘sh baza uchun), yoki guruh va soxta ismli o‘quvchini qo‘shing.
-3. Dars tanlang, davomat belgilang. Bir o‘quvchi va bir dars uchun bitta yozuv mavjud.
-4. Oylik hisobni alohida belgilang. Masalan, 200 000 so‘m hisob va 75 000 so‘m to‘lov = 125 000 so‘m qarz. Bu hisob, haqiqiy pul o‘tkazmasi emas. Ortiqcha to‘lov avtomatik boshqa oyga o‘tmaydi.
-5. CSV import uchun `name,group` sarlavhali matn kiriting. Guruh mavjud bo‘lishi kerak yoki bo‘sh qoldiring. Eksport faol o‘quvchilar bilan cheklangan; formula sifatida talqin qilinadigan matn apostrof bilan himoyalanadi.
+```sh
+python3 scripts/install.py
+.venv/bin/python scripts/start.py --open
+```
 
-## Backup / restore
+Linuxda venv/pip uchun tizim paketlari kerak bo‘lishi mumkin. O‘rnatishda xato chiqsa terminal logini tekshiring. Brauzerda http://127.0.0.1:8000 ni oching. Port band bo‘lsa `scripts/start.py --port 8085` (o‘z virtual muhitingizdagi Python bilan) va http://127.0.0.1:8085 ni ishlating. To‘xtatish: Ctrl+C. PWA bosh ekranga o‘rnatilishi brauzerga bog‘liq; server ishlab turishi kerak.
 
-Serverni to‘xtating. `python backup.py backup` zaxira yo‘lini chiqaradi. `python backup.py restore backups/FAYL.sqlite3 --confirm` bilan faqat ishonchli o‘zingiz yaratgan zaxirani tiklang. Dastur integritet, tashqi kalitlar, jadval va schema versiyasini tekshiradi, avvalgi bazani ham zaxiralaydi. Restore login hisobini ham qaytaradi va sessiya kalitini yangilaydi. Zaxira fayllar shifrlanmagan; ularni hech kimga yubormang. O‘quvchi o‘chirilsa, uning davomat va to‘lovlari asosiy bazadan o‘chadi, ammo oldingi zaxiralarda qolishi mumkin.
+## Birinchi foydalanish
 
-## Test va tuzilma
+1. Kamida 12 belgili noyob parol yarating. Uni boshqa dasturdagi parol bilan takrorlamang.
+2. Bo‘sh bazaga namunaviy ma’lumotlar yuklab funksiyalarni sinang yoki guruh va soxta ismli o‘quvchi yarating.
+3. Dars jadvalida dars yarating, davomat belgilang, Hisob bo‘limida oylik hisob va to‘lovni alohida qayd eting.
+4. Hisobot / PDF tugmasi brauzerning chop etish oynasini ochadi; PDF saqlash brauzer imkoniyatlariga bog‘liq.
+5. CSV import sarlavhasi `name,group`. Guruh mavjud bo‘lishi yoki bo‘sh qoldirilishi kerak. Faol o‘quvchilar eksport qilinadi. Imtihon natijalari 0–100 ball.
 
-`python -m pytest -q` — 6 integratsion test, alohida vaqtinchalik bazada. `app.py` marshrutlar, autentifikatsiya, ma’lumotlar modeli; `templates/` HTML; `static/` CSS va CSV namunasi; `backup.py` zaxira; `tests/` testlar. `PRAGMA user_version=1` schema versiyasi; keyingi versiyada migratsiya yozish kerak. `.env.example` faqat muhit o‘zgaruvchisi namunasidir, `.env` avtomatik o‘qilmaydi.
+Qarzdorlik = hisob − to‘lov (kamida 0). Tarif faqat ma’lumot uchun; hisobni qo‘lda belgilang. Ortiqcha to‘lov keyingi oyga avtomatik o‘tmaydi. To‘lov tizimi emas, faqat hisob yuritish vositasi. To‘lovlarni tahrirlash va bekor qilish mavjud emas. Oxirgi 200 ta dars va imtihon ko‘rsatiladi. Arxiv va guruhni almashtirishda tarixiy a’zolik to‘liq yuritilmaydi.
 
-## Xavfsizlik va cheklovlar
+## v0.1.0 / v1.0.0 dan yangilash
 
-Bu localhost uchun demo/MVP. Faqat `127.0.0.1` da ishga tushiring; internetga yoki LANga ochmang. Scrypt parol xeshi, imzolangan HTTP-only cookie, SameSite=Strict va CSRF, parametrli SQL, HTML escaping bor. Lokal HTTP uchun Secure cookie yoqilmagan. Server darajasida sessiyani bekor qilish va login urinishlari cheklovi, HTTPS, ko‘p foydalanuvchi ruxsatlari, tashqi xavfsizlik auditi, tarixiy guruh a’zoligi, to‘lovni bekor qilish/tahrirlash va avtomatik tarif hisoblash hali yo‘q. Dars ro‘yxati oxirgi 200 ta dars bilan cheklangan. Telefon brauzerida real UX hali tekshirilmagan. Haqiqiy o‘quvchi ma’lumotlari, telefon raqami yoki moliyaviy ma’lumotlarni demo uchun kiritmang. Real foydalanishdan oldin maxfiylik, rozilik, qurilma himoyasi va zaxira siyosatini tekshiring.
+Serverni to‘xtating. Eski versiya katalogida virtual muhit Python'i bilan `python backup.py backup` ni bajaring. Zaxira muvaffaqiyatli yaratilganini tekshiring. ZIPni aynan mavjud `tutordesk-pro` katalogining ota katalogiga oching (`unzip -o ... -d ~/projects`). `data/`, `backups/`, `.venv/`, `.git/` kataloglarini o‘chirmang. Yangi kodni ishga tushiring. Schema 1 yoki 2 dan 3 ga avtomatik o‘tadi. Login qayta talab qilinadi, eski parol saqlanadi. Orqaga qaytish uchun eski kod va yangilashdan oldingi zaxira kerak.
 
-## GitHub
+## Backup va maxfiylik
 
-Avval Termuxda testlar. Keyin `git init`, `git add .`, `git status --short` (data, .secret, backup yoki tokenlar yo‘qligini tekshiring), `git commit -m "Initial TutorDesk MVP"`. GitHub CLI sozlangan bo‘lsa `gh repo create tutordesk-pro --private --source=. --remote=origin --push`. CI yashil bo‘lgach `git tag v0.1.0 && git push origin v0.1.0`. Hozir hech qanday repo yaratilmagan yoki push qilinmagan.
+Serverni to‘xtatib, virtual muhitdagi Python bilan `python backup.py backup` bajaring. `python backup.py restore backups/FAYL.sqlite3 --confirm` faqat ishonchli o‘zingiz yaratgan zaxira uchun. Tiklash avvalgi bazani zaxiralaydi, sessiyalarni bekor qiladi. `scripts/start.py` kunning birinchi ishga tushishida zaxira yaratadi; uzluksiz ishlaydigan server uchun fon jadvali yo‘q. Zaxiralar shifrlanmagan, shaxsiy ma’lumotlar saqlashi mumkin. O‘quvchi o‘chirilganda eski zaxiralarda ma’lumot qolishi mumkin. Ularni qurilmada himoyalang; hech qachon GitHubga yuklamang. Namoyish va xato hisobotlarida faqat soxta ma’lumot ishlating.
 
-Bozor va sinov rejalari: [docs/product.md](docs/product.md). MIT litsenziya.
+## Xavfsizlik va foydalanish chegarasi
 
-## v1.0.0 yangilanishi
+v4.0.0 mavjud funksiyalarni saqlaydi, server tomonida sessiyalarni bekor qilish, 5 noto‘g‘ri login urinishidan keyingi vaqtinchalik cheklov, CSRF, forma hajmi cheklovi, lokal host tekshiruvi va brauzer xavfsizlik sarlavhalarini kuchaytiradi. SQL parametrli; parol scrypt orqali xeshlanadi. Faqat `127.0.0.1` da ishlating. Internet yoki LANga ochmang; HTTPS, ko‘p foydalanuvchili ruxsatlar va mustaqil xavfsizlik auditi yo‘q. Telefon/kompyuterning ekran qulfini yoqing. Real o‘quvchi ma’lumotlarini kiritishdan avval tegishli maxfiylik, rozilik va qonuniy talablarni tekshiring. Lokal dastur bo‘lsa ham, qurilma yoki zaxira yo‘qolishi xavfi bor.
 
-- Yangi mobil dizayn, light/dark, moliyaviy diagrammalar, yaqin darslar, imtihonlar.
-- Hisobot / PDF tugmasi brauzerning chop etish dialogini ochadi; PDF sifatida saqlash brauzerga bog‘liq.
-- PWA manifest va service worker. Brauzer qo‘llasa bosh ekranga o‘rnatish mumkin; lokal server doim kerak. Shaxsiy sahifalar cache qilinmaydi.
-- Server to‘xtatilganida eski versiyada `python backup.py backup` bajaring. Keyin yangi kod bilan ishga tushirilganda SQLite schema 1 dan 2 ga o‘tadi; eski jadvallar saqlanadi. Eski versiyaga qaytish uchun yangilashdan oldingi zaxira kerak.
-- `python scripts/start.py` bilan boshlansa, kuniga birinchi ishga tushirishda zaxira yaratiladi. Server doim ishlasa, yangi kun uchun avtomatik fon vazifasi yo‘q. Zaxira fayllarini xavfsiz saqlang.
-- Faqat lokal foydalanish; ommaviy hosting uchun xavfsizlik auditi zarur.
+## Dasturchilar uchun
+
+`python scripts/install.py --dev`, so‘ng virtual muhit Python'i bilan `python -m pytest -q`. Testlar vaqtinchalik bazada ishlaydi. `app.py` — backend; `templates/` — interfeys; `static/` — CSS/JS; `backup.py` — zaxiralash; `scripts/` — o‘rnatish va ishga tushirish. `.env.example` faqat namuna, avtomatik yuklanmaydi. `TUTORDESK_DATA` orqali data katalogini belgilash mumkin. GitHub Actions Python 3.11 va 3.13 da test qiladi. Versiyalar: v0.1.0, v1.0.0, v4.0.0 (tarqatish va barqarorlik; v2/v3 alohida chiqarilmagan).
+
+MIT litsenziya. Xato yoki takliflar uchun GitHub Issues; parol, baza, zaxira va shaxsiy ma’lumotlarni joylamang.

@@ -11,7 +11,7 @@ def csrf(response): return re.search(r'name="csrf" value="([^"]+)"',response.tex
 @pytest.fixture
 def client():
     with conn() as c:
-        for table in ('attendance','payments','charges','lessons','students','groups','account'): c.execute('DELETE FROM '+table)
+        for table in ('exams','attendance','payments','charges','lessons','students','groups','account'): c.execute('DELETE FROM '+table)
     return TestClient(app)
 def signin(c):
     r=c.post('/login',data={'csrf':csrf(c.get('/login')),'password':'test-password-123'},follow_redirects=False)
@@ -73,3 +73,40 @@ def test_backup(client,tmp_path):
     with sqlite3.connect(dest) as c: assert c.execute('SELECT count(*) FROM students').fetchone()[0]==3
     bad=tmp_path/'bad.sqlite3'; bad.write_text('bad')
     with pytest.raises(sqlite3.DatabaseError): copy_db(bad,tmp_path/'badout.sqlite3')
+
+def test_exam_and_report(client):
+    assert client.get('/report',follow_redirects=False).status_code==303
+    signin(client); send(client,'demo'); send(client,'exam',student_id='1',title='Algebra',day='2026-12-02',score='92')
+    send(client,'exam',student_id='1',title='Bad',day='2026-12-02',score='101')
+    assert '92/100' in client.get('/').text
+    with conn() as c: assert c.execute('SELECT count(*) FROM exams').fetchone()[0]==1
+    send(client,'charge',student_id='1',period='2026-12',amount='250000')
+    send(client,'payment',student_id='1',period='2026-12',amount='100000',day='2026-12-02')
+    r=client.get('/report?month=2026-12'); assert r.status_code==200 and '150000' in r.text and r.headers['cache-control']=='no-store'
+    assert client.get('/report?month=bad').status_code==400
+    send(client,'delete_exam',id='1')
+    with conn() as c: assert c.execute('SELECT count(*) FROM exams').fetchone()[0]==0
+
+def test_pwa(client):
+    assert client.get('/sw.js').status_code==200
+    assert client.get('/static/manifest.webmanifest').json()['start_url']=='/'
+    assert client.get('/health').json()['version']=='1.0.0'
+
+def test_migration_preserves_records(tmp_path):
+    import sqlite3, subprocess, sys
+    from app import SCHEMA
+    db=tmp_path/'tutordesk.sqlite3'
+    old=SCHEMA.split('CREATE TABLE IF NOT EXISTS exams')[0]+'PRAGMA user_version=1;'
+    with sqlite3.connect(db) as c:
+        c.executescript(old)
+        c.execute("INSERT INTO groups(name,fee) VALUES('Old group',100000)")
+        c.execute("INSERT INTO students(name,group_id) VALUES('Old student',1)")
+        c.execute("INSERT INTO payments(student_id,amount,day,period) VALUES(1,25000,'2026-12-02','2026-12')")
+        c.execute("INSERT INTO account VALUES(1,'salt','digest')")
+    subprocess.run([sys.executable,'-c','import app'],cwd=Path(__file__).resolve().parents[1],env={**os.environ,'TUTORDESK_DATA':str(tmp_path)},check=True)
+    with sqlite3.connect(db) as c:
+        assert c.execute('PRAGMA user_version').fetchone()[0]==2
+        assert c.execute('SELECT name FROM students').fetchone()[0]=='Old student'
+        assert c.execute('SELECT amount FROM payments').fetchone()[0]==25000
+        assert c.execute('SELECT digest FROM account').fetchone()[0]=='digest'
+        assert c.execute('SELECT COUNT(*) FROM exams').fetchone()[0]==0

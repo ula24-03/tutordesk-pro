@@ -8,8 +8,9 @@ DB=DATA/'tutordesk.sqlite3'
 TABLES={'account','groups','students','lessons','attendance','payments','charges'}
 def check(c):
     if c.execute('PRAGMA integrity_check').fetchone()[0]!='ok': raise ValueError('Baza buzilgan')
-    if c.execute('PRAGMA user_version').fetchone()[0]!=1: raise ValueError('Schema versiyasi mos emas')
+    if c.execute('PRAGMA user_version').fetchone()[0] not in (1,2): raise ValueError('Schema versiyasi mos emas')
     if c.execute('PRAGMA foreign_key_check').fetchone(): raise ValueError('Bog‘lanish xatosi')
+    if c.execute('PRAGMA user_version').fetchone()[0]==2 and not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exams'").fetchone(): raise ValueError('Imtihon jadvali yetishmaydi')
     if not TABLES.issubset({x[0] for x in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}): raise ValueError('Jadvallar yetishmaydi')
 def copy_db(src,dest):
     src=Path(src).resolve(); dest=Path(dest).resolve()

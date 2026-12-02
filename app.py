@@ -18,7 +18,7 @@ if not SECRET.exists():
         fd = os.open(SECRET, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as f: f.write(secrets.token_hex(32))
     except FileExistsError: pass
-app = FastAPI(title='TutorDesk Pro', version='0.1.0', docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title='TutorDesk Pro', version='1.0.0', docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionMiddleware, secret_key=SECRET.read_text(), same_site='strict', max_age=28800)
 app.mount('/static', StaticFiles(directory=ROOT/'static'), name='static')
 env = Environment(loader=FileSystemLoader(ROOT/'templates'), autoescape=select_autoescape(['html']))
@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS lessons(id INTEGER PRIMARY KEY, group_id INTEGER NOT 
 CREATE TABLE IF NOT EXISTS attendance(lesson_id INTEGER REFERENCES lessons(id) ON DELETE CASCADE, student_id INTEGER REFERENCES students(id) ON DELETE CASCADE, status TEXT NOT NULL CHECK(status IN ('present','absent','excused')), PRIMARY KEY(lesson_id,student_id));
 CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE, amount INTEGER NOT NULL CHECK(amount>0), day TEXT NOT NULL, period TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS charges(student_id INTEGER REFERENCES students(id) ON DELETE CASCADE, period TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0), PRIMARY KEY(student_id,period));
-PRAGMA user_version=1;
+CREATE TABLE IF NOT EXISTS exams(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE, title TEXT NOT NULL, day TEXT NOT NULL, score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 100));
+PRAGMA user_version=2;
 '''
 @contextmanager
 def conn():
@@ -40,7 +41,7 @@ def conn():
     finally: c.close()
 with conn() as c:
     v=c.execute('PRAGMA user_version').fetchone()[0]
-    if v not in (0,1): raise RuntimeError('Unsupported schema version')
+    if v not in (0,1,2): raise RuntimeError('Unsupported schema version')
     c.executescript(SCHEMA)
 
 def rows(c,q,args=()): return [dict(r) for r in c.execute(q,args)]
@@ -71,7 +72,7 @@ async def form(r):
     if not hmac.compare_digest(str(f.get('csrf','')),token(r)): raise HTTPException(403,'CSRF')
     return f
 @app.get('/health')
-def health(): return {'status':'ok','version':'0.1.0'}
+def health(): return {'status':'ok','version':'1.0.0'}
 @app.get('/login')
 def login(r:Request):
     with conn() as c: setup=not c.execute('SELECT 1 FROM account').fetchone()
@@ -108,7 +109,9 @@ def home(r:Request,q:str='',month:str='',lesson:int=0):
         payments=rows(c,'SELECT p.*,s.name FROM payments p JOIN students s ON s.id=p.student_id WHERE p.period=? ORDER BY day DESC,p.id DESC',(month,))
         stats=dict(students=len(active),groups=sum(not g['archived'] for g in groups),today=c.execute('SELECT COUNT(*) FROM lessons WHERE day=?',(today,)).fetchone()[0], paid=sum(x['paid'] for x in ledger),debt=sum(x['debt'] for x in ledger),charge=sum(x['charge'] for x in ledger))
         attendance=rows(c,'SELECT status,COUNT(*) n FROM attendance a JOIN lessons l ON l.id=a.lesson_id WHERE l.day LIKE ? GROUP BY status',(month+'%',))
-    return render(r,'home.html',groups=groups,students=students,active=active,lessons=lessons,selected=selected,roster=roster,ledger=ledger,payments=payments,stats=stats,attendance=attendance,today=today,month=month,q=q,message=r.session.pop('message',''))
+        exams=rows(c,'SELECT e.*,s.name FROM exams e JOIN students s ON s.id=e.student_id ORDER BY e.day DESC,e.id DESC LIMIT 200')
+        upcoming=rows(c,'SELECT l.*,g.name group_name FROM lessons l JOIN groups g ON g.id=l.group_id WHERE l.day>=? ORDER BY l.day,l.time LIMIT 5',(today,))
+    return render(r,'home.html',exams=exams,upcoming=upcoming,groups=groups,students=students,active=active,lessons=lessons,selected=selected,roster=roster,ledger=ledger,payments=payments,stats=stats,attendance=attendance,today=today,month=month,q=q,message=r.session.pop('message',''))
 
 def group_active(c,i):
     if not c.execute('SELECT 1 FROM groups WHERE id=? AND archived=0',(i,)).fetchone(): raise ValueError('Faol guruh topilmadi')
@@ -152,6 +155,11 @@ async def action(r:Request,action:str):
                 if action=='charge': c.execute('INSERT INTO charges VALUES(?,?,?) ON CONFLICT(student_id,period) DO UPDATE SET amount=excluded.amount',(s,p,a))
                 else: c.execute('INSERT INTO payments(student_id,amount,day,period) VALUES(?,?,?,?)',(s,a,day(f.get('day')),p))
                 target=f'/?month={p}#payments'
+            elif action=='exam':
+                student=integer(f.get('student_id')); student_exists(c,student)
+                c.execute('INSERT INTO exams(student_id,title,day,score) VALUES(?,?,?,?)',(student,valid_text(f.get('title','')),day(f.get('day')),integer(f.get('score'),0,100))); target='/#exams'
+            elif action=='delete_exam':
+                c.execute('DELETE FROM exams WHERE id=?',(integer(f.get('id')),)); target='/#exams'
             elif action=='demo':
                 if c.execute('SELECT 1 FROM students').fetchone() or c.execute('SELECT 1 FROM groups').fetchone(): raise ValueError('Demo faqat bo‘sh bazaga qo‘shiladi')
                 g=c.execute('INSERT INTO groups(name,fee) VALUES(?,?)',('Demo matematika',200000)).lastrowid
@@ -189,3 +197,25 @@ def export(r:Request):
     with conn() as c:
         for s in rows(c,'SELECT s.name,g.name group_name FROM students s LEFT JOIN groups g ON g.id=s.group_id WHERE s.archived=0'): w.writerow([csv_safe(s['name']),csv_safe(s['group_name'])])
     return StreamingResponse(iter(['\ufeff'+buf.getvalue()]),media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename=students.csv'})
+
+@app.get('/report',response_class=HTMLResponse)
+def report(r:Request,month:str=''):
+    if not auth(r): return redirect('/login')
+    try: month=period(month or date.today().isoformat()[:7])
+    except ValueError: raise HTTPException(400,'Oy noto‘g‘ri')
+    with conn() as c:
+        ledger=rows(c,"""SELECT s.name,ch.amount charge,COALESCE(p.paid,0) paid,CASE WHEN ch.amount IS NOT NULL THEN MAX(ch.amount-COALESCE(p.paid,0),0) END debt FROM students s LEFT JOIN charges ch ON ch.student_id=s.id AND ch.period=? LEFT JOIN (SELECT student_id,SUM(amount) paid FROM payments WHERE period=? GROUP BY student_id) p ON p.student_id=s.id WHERE s.archived=0 OR ch.amount IS NOT NULL OR p.paid IS NOT NULL ORDER BY s.name""",(month,month))
+    return HTMLResponse(env.get_template('report.html').render(month=month,ledger=ledger,paid=sum(x['paid'] for x in ledger),debt=sum(x['debt'] or 0 for x in ledger),charge=sum(x['charge'] or 0 for x in ledger)),headers={'Cache-Control':'no-store'})
+
+@app.get('/sw.js')
+def service_worker():
+    from fastapi.responses import FileResponse
+    return FileResponse(ROOT/'static/sw.js',media_type='application/javascript',headers={'Cache-Control':'no-cache'})
+
+@app.middleware('http')
+async def privacy_headers(r:Request,call_next):
+    response=await call_next(r)
+    if not r.url.path.startswith('/static/') and r.url.path!='/sw.js': response.headers['Cache-Control']='no-store'
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['Referrer-Policy']='no-referrer'
+    return response

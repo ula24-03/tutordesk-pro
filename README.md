@@ -50,3 +50,12 @@ Bu localhost uchun demo/MVP. Faqat `127.0.0.1` da ishga tushiring; internetga yo
 Avval Termuxda testlar. Keyin `git init`, `git add .`, `git status --short` (data, .secret, backup yoki tokenlar yo‘qligini tekshiring), `git commit -m "Initial TutorDesk MVP"`. GitHub CLI sozlangan bo‘lsa `gh repo create tutordesk-pro --private --source=. --remote=origin --push`. CI yashil bo‘lgach `git tag v0.1.0 && git push origin v0.1.0`. Hozir hech qanday repo yaratilmagan yoki push qilinmagan.
 
 Bozor va sinov rejalari: [docs/product.md](docs/product.md). MIT litsenziya.
+
+## v1.0.0 yangilanishi
+
+- Yangi mobil dizayn, light/dark, moliyaviy diagrammalar, yaqin darslar, imtihonlar.
+- Hisobot / PDF tugmasi brauzerning chop etish dialogini ochadi; PDF sifatida saqlash brauzerga bog‘liq.
+- PWA manifest va service worker. Brauzer qo‘llasa bosh ekranga o‘rnatish mumkin; lokal server doim kerak. Shaxsiy sahifalar cache qilinmaydi.
+- Server to‘xtatilganida eski versiyada `python backup.py backup` bajaring. Keyin yangi kod bilan ishga tushirilganda SQLite schema 1 dan 2 ga o‘tadi; eski jadvallar saqlanadi. Eski versiyaga qaytish uchun yangilashdan oldingi zaxira kerak.
+- `python scripts/start.py` bilan boshlansa, kuniga birinchi ishga tushirishda zaxira yaratiladi. Server doim ishlasa, yangi kun uchun avtomatik fon vazifasi yo‘q. Zaxira fayllarini xavfsiz saqlang.
+- Faqat lokal foydalanish; ommaviy hosting uchun xavfsizlik auditi zarur.
